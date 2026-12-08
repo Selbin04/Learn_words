@@ -1,0 +1,17 @@
+{
+  "name": "learn-words",
+  "main": "./backend/worker.py",
+  "account_id": "f9a91352e2ab63be84d2e10c1ff742b9",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["python_workers"],
+  "ai": {
+    "binding": "AI",
+    "remote": true
+  },
+  "assets": {
+    "directory": "./frontend/dist/",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  }
+}

@@ -37,7 +37,15 @@ function getSseContent(eventText) {
   const data = dataLines.join('\n')
   if (data.trim() === '[DONE]') return ''
   if (eventName === 'error') {
-    throw new Error(data || 'The explanation stream failed.')
+    let message = data || 'The explanation stream failed.'
+    try {
+      const payload = JSON.parse(data)
+      const detail = payload?.detail ?? payload?.error?.message ?? payload?.error
+      if (typeof detail === 'string') message = detail
+    } catch (parseError) {
+      if (!(parseError instanceof SyntaxError)) throw parseError
+    }
+    throw new Error(message)
   }
 
   try {
@@ -56,6 +64,7 @@ function getSseContent(eventText) {
       payload?.choices?.[0]?.text ??
       payload?.text ??
       payload?.content ??
+      payload?.response ??
       payload?.explanation
     return typeof content === 'string' ? content : ''
   } catch (parseError) {
@@ -172,7 +181,10 @@ function App() {
     try {
       const response = await fetch('/api/explain', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
         body: JSON.stringify({
           sentence: submittedSentence,
           word: selectedWord.text,
