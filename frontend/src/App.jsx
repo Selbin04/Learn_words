@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useState,useEffect, useRef } from 'react'
 import './App.css'
 
 function App() {
   const [sentence, setSentence] = useState('')
   const [words, setWords] = useState([])
   const [selectedWord, setSelectedWord] = useState(null)
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
 
   function handleSubmit(event) {
     event.preventDefault()
@@ -12,6 +14,26 @@ function App() {
     setSelectedWord(null)
   }
 
+  try{
+    const response = await fetch("/api/explain",{
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+      sentence: sentence,
+      word: selectedWord,
+}),
+    });
+    const data = await response.json();
+    if(!response.ok){
+      throw new Error(data.detail || "there has some error");
+    }}
+    catch(requesterror){
+    setError(requestError.message || "Could not connect");
+    }finally{
+      setIsLoading(false);
+
+    }
+  }
   return (
     <div className="app-shell">
       <header className="topbar">
