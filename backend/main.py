@@ -12,3 +12,36 @@ client = OpenAI(
 )
 
 app = FastAPI(title="Learn Word")
+
+class WordRequest(BaseModel):
+    sentence: str = Field(min_length=1, max_length=4000)
+    word: str = Field(min_length=1, max_length=100)
+
+@app.get("/api/home")
+def home_check():
+    return {"status": "ok"}
+
+@app.post("/api/explain")
+def explain_word(request: WordRequest):
+    try:
+        models= client.models.list()
+        if not models.data:
+            raise HTTPException(
+                status_code=503,
+                detail="No model is loaded in the local model server.",
+            )
+       response = client.chat.completions.create(
+           model= models.data[0].id,
+           messages= [
+            {
+            "role": "user", 
+            "content":f"""
+             Sentence: {request.sentence}
+             Selected word: {request.word}
+
+            Explain the meaning of the selected word
+            based on the given sentence.
+            """
+}
+           ]
+       )
