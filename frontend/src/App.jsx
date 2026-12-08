@@ -1,39 +1,226 @@
-import { useState,useEffect, useRef } from 'react'
+import { useRef, useState } from 'react'
 import './App.css'
+
+async function getHttpErrorMessage(response) {
+  const responseText = await response.text()
+  if (!responseText) {
+    return `Request failed with status ${response.status}.`
+  }
+
+  try {
+    const payload = JSON.parse(responseText)
+    if (payload && typeof payload === 'object') {
+      if (typeof payload.detail === 'string') return payload.detail
+      if (payload.detail) return JSON.stringify(payload.detail)
+      if (typeof payload.error === 'string') return payload.error
+    }
+  } catch (parseError) {
+    if (!(parseError instanceof SyntaxError)) throw parseError
+    return responseText
+  }
+
+  return responseText
+}
+
+function getSseContent(eventText) {
+  const lines = eventText.split(/\r\n|\n|\r/)
+  const eventName = lines
+    .find((line) => line.startsWith('event:'))
+    ?.slice(6)
+    .trim()
+  const dataLines = lines
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).replace(/^ /, ''))
+
+  if (dataLines.length === 0) return ''
+
+  const data = dataLines.join('\n')
+  if (data.trim() === '[DONE]') return ''
+  if (eventName === 'error') {
+    throw new Error(data || 'The explanation stream failed.')
+  }
+
+  try {
+    const payload = JSON.parse(data)
+    if (payload && typeof payload === 'object' && payload.error) {
+      const message =
+        typeof payload.error === 'string'
+          ? payload.error
+          : payload.error.message
+      throw new Error(message || 'The explanation stream failed.')
+    }
+    if (typeof payload === 'string') return payload
+
+    const content =
+      payload?.choices?.[0]?.delta?.content ??
+      payload?.choices?.[0]?.text ??
+      payload?.text ??
+      payload?.content ??
+      payload?.explanation
+    return typeof content === 'string' ? content : ''
+  } catch (parseError) {
+    if (parseError instanceof SyntaxError) return data
+    throw parseError
+  }
+}
+
+async function readTextStream(stream, appendChunk) {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let receivedText = false
+
+  while (true) {
+    const { value, done } = await reader.read()
+    // Keep the decoder open between byte chunks so split UTF-8 characters are preserved.
+    const text = decoder.decode(value, { stream: !done })
+    if (text) {
+      receivedText = true
+      appendChunk(text)
+    }
+    if (done) break
+  }
+
+  if (!receivedText) {
+    throw new Error('The response stream ended before an explanation was received.')
+  }
+}
+
+async function readSseStream(stream, appendChunk) {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let receivedText = false
+
+  function dispatchEvent(eventText) {
+    const text = getSseContent(eventText)
+    if (text) {
+      receivedText = true
+      appendChunk(text)
+    }
+  }
+
+  while (true) {
+    const { value, done } = await reader.read()
+    // SSE events can span multiple network chunks, so keep incomplete data in the buffer.
+    buffer += decoder.decode(value, { stream: !done })
+    const events = buffer.split(/\r\n\r\n|\n\n|\r\r/)
+    buffer = events.pop() ?? ''
+
+    for (const eventText of events) {
+      dispatchEvent(eventText)
+    }
+
+    if (done) {
+      if (buffer.trim()) dispatchEvent(buffer)
+      break
+    }
+  }
+
+  if (!receivedText) {
+    throw new Error('The response stream ended before an explanation was received.')
+  }
+}
 
 function App() {
   const [sentence, setSentence] = useState('')
+  const [submittedSentence, setSubmittedSentence] = useState('')
   const [words, setWords] = useState([])
   const [selectedWord, setSelectedWord] = useState(null)
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [explanation, setExplanation] = useState('')
+  const requestInProgress = useRef(false)
 
   function handleSubmit(event) {
     event.preventDefault()
+    setSubmittedSentence(sentence)
     setWords(sentence.trim().split(/\s+/).filter(Boolean))
     setSelectedWord(null)
+    setExplanation('')
+    setError('')
   }
 
-  try{
-    const response = await fetch("/api/explain",{
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-      sentence: sentence,
-      word: selectedWord,
-}),
-    });
-    const data = await response.json();
-    if(!response.ok){
-      throw new Error(data.detail || "there has some error");
-    }}
-    catch(requesterror){
-    setError(requestError.message || "Could not connect");
-    }finally{
-      setIsLoading(false);
+  function handleSentenceChange(event) {
+    setSentence(event.target.value)
+    setSubmittedSentence('')
+    setWords([])
+    setSelectedWord(null)
+    setExplanation('')
+    setError('')
+  }
 
+  function handleWordSelect(word, index) {
+    setSelectedWord({ text: word, index })
+    setExplanation('')
+    setError('')
+  }
+
+  async function handleExplain() {
+    if (
+      requestInProgress.current ||
+      !submittedSentence.trim() ||
+      !selectedWord
+    ) {
+      return
+    }
+
+    requestInProgress.current = true
+    setIsLoading(true)
+    setError('')
+    setExplanation('')
+
+    try {
+      const response = await fetch('/api/explain', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sentence: submittedSentence,
+          word: selectedWord.text,
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(await getHttpErrorMessage(response))
+      }
+
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+      if (contentType.includes('application/json')) {
+        const payload = await response.json()
+        if (typeof payload.explanation !== 'string') {
+          throw new Error('The backend response did not contain an explanation.')
+        }
+        setExplanation(payload.explanation)
+        if (!payload.explanation) {
+          throw new Error('The backend returned an empty explanation.')
+        }
+        return
+      }
+
+      if (!response.body) {
+        throw new Error('The backend did not provide a readable response stream.')
+      }
+
+      const appendChunk = (chunk) => {
+        setExplanation((currentExplanation) => currentExplanation + chunk)
+      }
+
+      if (contentType.includes('text/event-stream')) {
+        await readSseStream(response.body, appendChunk)
+      } else {
+        await readTextStream(response.body, appendChunk)
+      }
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not connect to the explanation service.',
+      )
+    } finally {
+      requestInProgress.current = false
+      setIsLoading(false)
     }
   }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -80,13 +267,20 @@ function App() {
             <textarea
               id="sentence-input"
               value={sentence}
-              onChange={(event) => setSentence(event.target.value)}
+              onChange={handleSentenceChange}
               placeholder="Paste or type a sentence here..."
               rows={4}
+              disabled={isLoading}
             />
             <div className="input-footer">
-              <span className="input-hint">Use a sentence, a quote, or a few lines of text.</span>
-              <button className="submit-button" type="submit" disabled={!sentence.trim()}>
+              <span className="input-hint">
+                Use a sentence, a quote, or a few lines of text.
+              </span>
+              <button
+                className="submit-button"
+                type="submit"
+                disabled={!sentence.trim() || isLoading}
+              >
                 Explore words
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path
@@ -101,7 +295,7 @@ function App() {
             </div>
           </form>
 
-          <section className="result-card" aria-labelledby="result-title" aria-live="polite">
+          <section className="result-card" aria-labelledby="result-title">
             <div className="result-heading">
               <div>
                 <p className="section-label">YOUR READING SPACE</p>
@@ -123,7 +317,8 @@ function App() {
                       key={`${index}-${word}`}
                       type="button"
                       aria-pressed={selectedWord?.index === index}
-                      onClick={() => setSelectedWord({ text: word, index })}
+                      disabled={isLoading}
+                      onClick={() => handleWordSelect(word, index)}
                     >
                       {word}
                     </button>
@@ -137,6 +332,33 @@ function App() {
                     </span>
                   </div>
                 )}
+                <div className="word-action-row">
+                  <span className="input-hint">
+                    {selectedWord
+                      ? 'Ready to explore this word in context.'
+                      : 'Select a word to get its meaning in context.'}
+                  </span>
+                  <button
+                    className="submit-button explain-button"
+                    type="button"
+                    disabled={!selectedWord || isLoading}
+                    onClick={handleExplain}
+                  >
+                    {isLoading ? 'Explaining...' : 'Explain word'}
+                    {isLoading ? (
+                      <span className="button-spinner" aria-hidden="true" />
+                    ) : (
+                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path
+                          d="M10 3.5v13m-6.5-6.5h13"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    )}
+                  </button>
+                </div>
               </>
             ) : (
               <div className="empty-state">
@@ -154,6 +376,30 @@ function App() {
                 <p>Your words will appear here</p>
                 <span>Enter a sentence above and select Explore words.</span>
               </div>
+            )}
+
+            {(isLoading || explanation || error) && (
+              <section
+                className="explanation-panel"
+                aria-live="polite"
+                aria-busy={isLoading}
+                aria-label="Word explanation"
+              >
+                <h3>Explanation</h3>
+                {explanation && (
+                  <p className="explanation-text">
+                    {explanation}
+                    {isLoading && <span className="stream-cursor" aria-hidden="true" />}
+                  </p>
+                )}
+                {isLoading && (
+                  <p className="loading-message" role="status">
+                    <span className="loading-spinner" aria-hidden="true" />
+                    Generating explanation...
+                  </p>
+                )}
+                {error && <p className="error-message" role="alert">{error}</p>}
+              </section>
             )}
           </section>
         </section>
