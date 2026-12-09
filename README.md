@@ -15,7 +15,20 @@ Explanations are streamed into the page as they are generated.
 
 - **Frontend:** React 19 and Vite
 - **Backend:** FastAPI running on Cloudflare Python Workers
-- **AI:** Cloudflare Workers AI, `@cf/meta/llama-4-scout-17b-16e-instruct`
+- **Deployed AI model:** Meta Llama 4 Scout 17B (16E Instruct), hosted through
+  Cloudflare Workers AI (`@cf/meta/llama-4-scout-17b-16e-instruct`)
+
+## Model development workflow
+
+Before deploying to Cloudflare, LM Studio was used during development to build
+and test the LLM API with `llama-3.2-3b-instruct`.
+
+The deployed app uses a different model and integration: `backend/main.py`
+calls the Cloudflare Workers AI `AI` binding with Meta Llama 4 Scout 17B (16E
+Instruct). LM Studio is not a runtime dependency of the deployed Worker, and
+the current backend does not call the LM Studio API. When running the Worker
+locally with Wrangler, AI requests use the configured remote Workers AI
+binding.
 
 ## Prerequisites
 
