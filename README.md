@@ -1,28 +1,33 @@
 # Learn Words
 
-Learn Words is a React + Vite frontend and FastAPI backend deployed together as
-a Cloudflare Python Worker. The Worker serves the Vite build as static assets
-and exposes the existing `/api/explain` endpoint.
+Learn Words is a web app for exploring vocabulary in context. Enter a sentence,
+select a word, and request an explanation of what it means in that sentence.
+Explanations are streamed into the page as they are generated.
 
-## Runtime configuration
+## Features
 
-Workers AI is accessed through the native `AI` binding using the model
-`@cf/meta/llama-4-scout-17b-16e-instruct`. The binding does not require an API
-token in the application. Cloudflare account authorization is still required
-for Wrangler commands.
+- Split a sentence into selectable words.
+- Ask for a selected word's contextual meaning.
+- Stream explanations from Workers AI using Server-Sent Events (SSE).
+- Serve the frontend and API together from a Cloudflare Worker.
 
-The endpoint keeps JSON as its default response:
+## Tech stack
 
-```json
-{"explanation": "The contextual explanation"}
-```
+- **Frontend:** React 19 and Vite
+- **Backend:** FastAPI running on Cloudflare Python Workers
+- **AI:** Cloudflare Workers AI, `@cf/meta/llama-4-scout-17b-16e-instruct`
 
-Clients that send `Accept: text/event-stream` receive the model's SSE stream.
-The frontend opts into this mode and appends the streamed text as it arrives.
+## Prerequisites
 
-## Local development
+- Python 3.13 or newer
+- Node.js and npm
+- [uv](https://docs.astral.sh/uv/)
+- A Cloudflare account with access to Workers AI
 
-Install the Python and frontend dependencies, then build the static frontend:
+## Run locally
+
+Install the Python and frontend dependencies, then build the static frontend
+assets used by the Worker:
 
 ```powershell
 uv sync
@@ -30,43 +35,105 @@ npm --prefix frontend ci
 npm --prefix frontend run build
 ```
 
-Authorize Wrangler with your Cloudflare account when prompted, then start the
-Python Worker:
+Log in to Cloudflare and start the Worker:
 
 ```powershell
 uv run pywrangler login
 uv run pywrangler dev
 ```
 
-The local AI binding is remote and model calls use Workers AI on Cloudflare;
-those calls may incur usage charges. The existing `backend/.env` file is not
-used by the Worker and must remain local.
+The app is served at `http://127.0.0.1:8787`. The AI binding is configured as
+remote, so local model requests use Workers AI on Cloudflare and may incur
+usage charges.
 
-To run the Vite development server with hot reload in a second terminal:
+For frontend hot reload, run Vite in a second terminal:
 
 ```powershell
 npm --prefix frontend run dev
 ```
 
-Vite proxies `/api` requests to the local Worker on port 8787.
+Open the URL printed by Vite. Its `/api` requests are proxied to the Worker on
+port `8787`.
 
-## Smoke tests
+## API
 
-Check the health endpoint:
+### `GET /api/home`
+
+Health check:
+
+```json
+{"status":"ok"}
+```
+
+### `POST /api/explain`
+
+Request body:
+
+```json
+{
+  "sentence": "She chose to abandon the plan.",
+  "word": "abandon"
+}
+```
+
+Both fields are required. The sentence can contain up to 4,000 characters and
+the selected word up to 100 characters.
+
+By default, the endpoint returns a JSON explanation:
+
+```json
+{"explanation":"Here, abandon means to give up or leave the plan."}
+```
+
+Send `Accept: text/event-stream` to receive the explanation as an SSE stream.
+The frontend requests this format and displays text chunks as they arrive.
+Stream failures are sent as SSE `error` events.
+
+## Project structure
+
+```text
+backend/
+  main.py       FastAPI endpoints and Workers AI integration
+  worker.py     Cloudflare Python Worker entry point
+frontend/
+  src/          React application and styles
+  public/       Static public assets
+  vite.config.js
+pyproject.toml  Python project and dependency configuration
+wrangler.jsonc  Cloudflare Worker, AI binding, and static asset configuration
+```
+
+## Build and lint
+
+Build the frontend:
+
+```powershell
+npm --prefix frontend run build
+```
+
+Lint the frontend:
+
+```powershell
+npm --prefix frontend run lint
+```
+
+## Deploy
+
+After building the frontend and authenticating with Wrangler, deploy with:
+
+```powershell
+uv run pywrangler deploy
+```
+
+## Local API smoke tests
+
+With the Worker running, check its health endpoint:
 
 ```powershell
 curl.exe http://127.0.0.1:8787/api/home
 ```
 
-Check the JSON response mode:
-
-```powershell
-curl.exe -X POST http://127.0.0.1:8787/api/explain `
-  -H "Content-Type: application/json" `
-  -d '{"sentence":"She chose to abandon the plan.","word":"abandon"}'
-```
-
-Check streaming mode:
+Request a streamed explanation:
 
 ```powershell
 curl.exe -N -X POST http://127.0.0.1:8787/api/explain `
@@ -75,11 +142,9 @@ curl.exe -N -X POST http://127.0.0.1:8787/api/explain `
   -d '{"sentence":"She chose to abandon the plan.","word":"abandon"}'
 ```
 
-## Deployment
+## Configuration and secrets
 
-Deployment is not run automatically. After reviewing and approving the changes,
-authorize Wrangler if needed and run:
-
-```powershell
-uv run pywrangler deploy
-```
+Workers AI is accessed through the `AI` binding in `wrangler.jsonc`; the
+application does not need an AI API token. Wrangler commands still require
+Cloudflare authentication. Keep local environment files such as `backend/.env`
+out of version control; the Worker does not use that file.

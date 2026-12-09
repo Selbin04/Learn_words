@@ -80,7 +80,7 @@ async function readTextStream(stream, appendChunk) {
 
   while (true) {
     const { value, done } = await reader.read()
-    // Keep the decoder open between byte chunks so split UTF-8 characters are preserved.
+  
     const text = decoder.decode(value, { stream: !done })
     if (text) {
       receivedText = true
@@ -110,7 +110,6 @@ async function readSseStream(stream, appendChunk) {
 
   while (true) {
     const { value, done } = await reader.read()
-    // SSE events can span multiple network chunks, so keep incomplete data in the buffer.
     buffer += decoder.decode(value, { stream: !done })
     const events = buffer.split(/\r\n\r\n|\n\n|\r\r/)
     buffer = events.pop() ?? ''
